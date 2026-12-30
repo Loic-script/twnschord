@@ -11,3 +11,6 @@ next-env.d.ts
 
 # Certificats générés par `npm run dev:https`
 certificates/
+
+# Module FFmpeg de l'onglet Bruit, copié depuis node_modules par scripts/copy-ffmpeg.mjs
+public/ffmpeg/

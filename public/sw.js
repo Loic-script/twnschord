@@ -8,6 +8,9 @@
 const CACHE = "twinschord-v8";
 // Fichier reçu par « Partager », gardé le temps que l'application le lise (mêmes noms dans src/lib/installedApp.ts).
 const SHARED_CACHE = "twinschord-recu";
+// Module FFmpeg de l'onglet Bruit (~35 Mo), téléchargé seulement si l'utilisateur l'accepte. Il a son propre
+// cache, que les mises à jour de l'application ne vident pas : on ne le retélécharge pas à chaque version.
+const FFMPEG_CACHE = "twinschord-ffmpeg";
 const SHARED_KEY = "/__recu";
 // Adresse où le système envoie le fichier partagé (share_target du manifeste).
 const RECEIVE = "/app/recevoir";
@@ -145,7 +148,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== SHARED_CACHE && (DEV || key !== CACHE)).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key !== SHARED_CACHE && (DEV || (key !== CACHE && key !== FFMPEG_CACHE))).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -279,6 +282,23 @@ async function cacheFirst(request) {
   return response;
 }
 
+/** Module FFmpeg : servi depuis son cache ; une nouvelle version y remplace les anciennes. */
+async function ffmpegFile(request) {
+  const cache = await caches.open(FFMPEG_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (response.ok) {
+    const path = new URL(request.url).pathname;
+    const folder = path.slice(0, path.lastIndexOf("/") + 1);
+    await cache.put(request, response.clone());
+    for (const old of await cache.keys()) {
+      if (!new URL(old.url).pathname.startsWith(folder)) await cache.delete(old);
+    }
+  }
+  return response;
+}
+
 async function networkFirstShell(event) {
   const { request } = event;
   const cache = await caches.open(CACHE);
@@ -300,6 +320,12 @@ async function networkFirstShell(event) {
   const own = await cache.match(path);
   try {
     if (!own) return await network;
+    // L'application elle-même : affichée tout de suite depuis l'appareil, sans attendre un réseau lent ;
+    // la version du serveur remplace celle du cache en arrière-plan et sert à l'ouverture suivante.
+    if (path === SHELL) {
+      event.waitUntil(network.catch(() => {}));
+      return own;
+    }
     // Réseau présent mais très lent (signal faible) : plutôt qu'un écran blanc, la page déjà en cache
     // s'affiche au bout de quelques secondes ; la réponse du réseau, quand elle arrive, met le cache à jour.
     const first = await Promise.race([network, new Promise((resolve) => setTimeout(() => resolve(null), SLOW_MS))]);
@@ -346,6 +372,8 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(networkFirstShell(event));
+  } else if (url.pathname.startsWith("/ffmpeg/")) {
+    event.respondWith(ffmpegFile(request));
   } else if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/") || url.pathname.startsWith("/logo/") || EXTRA.includes(url.pathname)) {
     event.respondWith(cacheFirst(request));
   }

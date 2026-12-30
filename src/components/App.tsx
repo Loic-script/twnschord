@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { api, type User } from "@/lib/api";
 import { APP_NAME, TEAM_NAME } from "@/lib/app";
 import { prewarmAnalysis } from "@/lib/audio/analyzeClient";
+import { prewarmNoise } from "@/lib/audio/noiseIO";
 import type { NoteNaming } from "@/lib/audio/notes";
 import type { Analysis } from "@/lib/audio/types";
 import { keepOfflineFiles, onLaunchFile, takeSharedFile } from "@/lib/installedApp";
@@ -17,6 +18,7 @@ import GameView from "./GameView";
 import GenerateView from "./GenerateView";
 import LibraryView from "./LibraryView";
 import LiveView from "./LiveView";
+import NoiseView from "./NoiseView";
 import NotificationSettings from "./NotificationSettings";
 import UpdateNotice from "./UpdateNotice";
 
@@ -32,7 +34,7 @@ export interface Track {
 }
 
 // « about » n'a pas d'onglet : on y accède par le lien en pied de page.
-type Tab = "live" | "game" | "file" | "generate" | "library" | "account" | "about";
+type Tab = "live" | "game" | "file" | "generate" | "noise" | "library" | "account" | "about";
 
 // `short` : libellé de remplacement quand la barre d'onglets est à l'étroit (téléphone).
 const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
@@ -40,6 +42,7 @@ const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
   { id: "game", label: "Jeu", icon: "M7 8h10a5 5 0 0 1 5 5v1a3 3 0 0 1-5.3 1.9L15.5 14h-7l-1.2 1.9A3 3 0 0 1 2 14v-1a5 5 0 0 1 5-5zM7 10.5v3M5.5 12h3M16.5 12h.01" },
   { id: "file", label: "Morceau", icon: "M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z" },
   { id: "generate", label: "Générer", icon: "M4 5h16v14H4zM8 5v8h2.7V5M13.3 5v8H16V5M9.35 13v6M14.65 13v6" },
+  { id: "noise", label: "Bruit", icon: "M3 12h1.5M6.5 8.5v7M10 5v14M13.5 9v6M17 11v2M20 12h1" },
   { id: "library", label: "Bibliothèque", short: "Biblio", icon: "M5 4v16M10 4v16M14.5 5.5l4 14.5M3 20h18" },
   { id: "account", label: "Compte", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0" },
 ];
@@ -56,6 +59,7 @@ const NAMING_KEY = "diapason.naming";
 function setUpOffline(): void {
   if (!("serviceWorker" in navigator)) {
     prewarmAnalysis();
+    prewarmNoise();
     return;
   }
   if (process.env.NODE_ENV !== "production") {
@@ -63,6 +67,7 @@ function setUpOffline(): void {
     // périmés à chaque modification du code) : il reste présent pour recevoir les notifications.
     navigator.serviceWorker.register("/sw.js?dev").catch(() => {});
     prewarmAnalysis();
+    prewarmNoise();
     return;
   }
   navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -77,6 +82,9 @@ function setUpOffline(): void {
     };
     report();
     prewarmAnalysis();
+    // Lecteurs et calcul de l'onglet Bruit : chargés maintenant pour être là hors ligne (le relevé
+    // ci-dessous, quelques secondes plus tard, les signale au service worker).
+    prewarmNoise();
     keepOfflineFiles();
     setTimeout(report, 4000);
   });
@@ -280,8 +288,13 @@ export default function App() {
       <CookieNotice onLearnMore={() => goTo("about")} />
 
       <main className="main">
+        {/* Bruit : l'écran reste monté quand on change d'onglet (simplement caché), pour garder le fichier
+            ouvert, les passages choisis et un nettoyage en cours. Il rejoue son entrée en reparaissant. */}
+        <div className="view" hidden={tab !== "noise"} style={{ "--dir": direction } as CSSProperties}>
+          <NoiseView active={tab === "noise"} online={online} />
+        </div>
         {/* La clé change avec l'onglet : le nouvel écran entre en fondu, en glissant dans le sens du déplacement. */}
-        <div key={tab} className="view" style={{ "--dir": direction } as CSSProperties}>
+        <div key={tab} className="view" hidden={tab === "noise"} style={{ "--dir": direction } as CSSProperties}>
           {tab === "live" && <LiveView naming={naming} />}
           {tab === "game" && <GameView naming={naming} />}
           {tab === "file" && (
