@@ -40,9 +40,9 @@ export const PLATFORMS: { id: Platform; name: string; hint: string; icon: string
     icon: "M8 3.5h8a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 19V5A1.5 1.5 0 0 1 8 3.5zM10.5 6h3M11 18h2",
     steps: [
       "Ouvrez cette page dans Safari.",
-      "Touchez le bouton Partager (le carré avec une flèche vers le haut).",
-      "Faites défiler et choisissez « Sur l'écran d'accueil ».",
-      "Touchez « Ajouter » : l'icône apparaît sur votre écran d'accueil.",
+      "Touchez le bouton Partager (le carré avec une flèche vers le haut). Sur iOS 26, il se trouve dans le menu « ••• » en bas à droite.",
+      "Choisissez « Sur l'écran d'accueil » — touchez « Plus » ou faites défiler si vous ne le voyez pas.",
+      `Touchez « Ajouter » : l'icône ${APP_NAME} apparaît sur votre écran d'accueil.`,
     ],
   },
   {
@@ -73,6 +73,42 @@ function currentPlatform(): Platform | null {
   return null;
 }
 
+/**
+ * Sur iPhone, l'installation dépend du navigateur : les navigateurs intégrés aux applications
+ * (Facebook, Messenger, Instagram…) n'ont pas « Sur l'écran d'accueil », et Chrome, Edge ou Firefox
+ * passent par leur propre bouton Partager.
+ */
+type IosBrowser = "safari" | "inapp" | "other";
+
+function iosBrowser(): IosBrowser {
+  const ua = navigator.userAgent;
+  if (/FBAN|FBAV|FB_IAB|FBIOS|Instagram|Messenger|MicroMessenger|Line\/|TikTok|musical_ly|Snapchat|LinkedInApp|Twitter|Pinterest|GSA\//i.test(ua)) return "inapp";
+  if (/CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|YaBrowser|DuckDuckGo/i.test(ua)) return "other";
+  // Une WebView sans « Safari » dans son identifiant est, elle aussi, intégrée à une application.
+  if (!/Safari\//.test(ua)) return "inapp";
+  return "safari";
+}
+
+function iphoneSteps(browser: IosBrowser): string[] {
+  const safari = PLATFORMS.find((p) => p.id === "iphone")!.steps;
+  if (browser === "inapp") {
+    return [
+      "Vous êtes dans le navigateur d'une autre application (Facebook, Messenger, Instagram…) : l'installation n'y est pas possible.",
+      "Touchez le menu « ••• » de cette application, puis « Ouvrir dans Safari » (ou « Ouvrir dans le navigateur »). Vous pouvez aussi copier le lien et le coller dans Safari.",
+      ...safari.slice(1),
+    ];
+  }
+  if (browser === "other") {
+    return [
+      "Touchez le bouton Partager de votre navigateur (dans la barre d'adresse ou le menu).",
+      "Choisissez « Sur l'écran d'accueil » — touchez « Plus » ou faites défiler si vous ne le voyez pas.",
+      `Touchez « Ajouter » : l'icône ${APP_NAME} apparaît sur votre écran d'accueil.`,
+      "Si l'option n'apparaît pas (iPhone antérieur à iOS 16.4), ouvrez cette page dans Safari.",
+    ];
+  }
+  return safari;
+}
+
 // L'invitation d'installation du navigateur n'arrive qu'une fois par page et ne sert qu'une fois :
 // elle est gardée ici, commune au menu de l'en-tête et aux boutons du bas de page.
 let deferred: InstallPrompt | null = null;
@@ -100,6 +136,7 @@ export function useInstall(): { installed: boolean; device: Platform | null; cho
   const [open, setOpen] = useState<Platform | null>(null);
   const [installed, setInstalled] = useState(false);
   const [device, setDevice] = useState<Platform | null>(null);
+  const [copied, setCopied] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -138,24 +175,49 @@ export function useInstall(): { installed: boolean; device: Platform | null; cho
   };
 
   const shown = PLATFORMS.find((p) => p.id === open);
+  // Sur un iPhone, les étapes suivent le navigateur réellement utilisé.
+  const onIphone = shown?.id === "iphone" && device === "iphone";
+  const browser: IosBrowser = onIphone ? iosBrowser() : "safari";
+  const steps = shown ? (onIphone ? iphoneSteps(browser) : shown.steps) : [];
+
+  const copyLink = () => {
+    void navigator.clipboard?.writeText(location.href).then(
+      () => setCopied(true),
+      () => {},
+    );
+  };
 
   return {
     installed,
     device,
     choose,
     dialog: (
-      <dialog ref={dialog} className="lp-dialog" onClose={() => setOpen(null)} aria-labelledby={titleId}>
+      <dialog ref={dialog} className="lp-dialog" onClose={() => {
+        setOpen(null);
+        setCopied(false);
+      }} aria-labelledby={titleId}>
         {shown && (
           <>
             <h2 id={titleId} className="panel-sub">
               Installer sur {shown.name}
             </h2>
             <ol>
-              {shown.steps.map((step) => (
+              {steps.map((step) => (
                 <li key={step}>{step}</li>
               ))}
             </ol>
+            {shown.id === "iphone" && (
+              <p className="note">
+                Inutile de chercher dans l&apos;App Store : {APP_NAME} s&apos;installe directement depuis le navigateur,
+                gratuitement, sur iPhone comme sur iPad.
+              </p>
+            )}
             <form method="dialog" className="actions">
+              {browser === "inapp" && (
+                <button type="button" className="btn btn-quiet" onClick={copyLink}>
+                  {copied ? "Lien copié ✓" : "Copier le lien"}
+                </button>
+              )}
               <button className="btn btn-primary">J&apos;ai compris</button>
             </form>
           </>
